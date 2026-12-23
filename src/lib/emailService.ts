@@ -8,6 +8,7 @@ export type BookingEmailType =
   | 'confirmation'
   | 'cancellation'
   | 'new_booking_alert'
+  | 'admin_cancel_alert'
   | 'reminder';
 
 export interface EmailSendResult {
@@ -38,6 +39,7 @@ function getEmailJsConfig(): EmailJsConfig {
       confirmation,
       cancellation,
       new_booking_alert: adminAlert,
+      admin_cancel_alert: adminAlert,
       reminder,
     },
   };
@@ -86,27 +88,69 @@ function buildEmailCopy(
     };
   }
 
-  if (type === 'confirmation') {
+  if (type === 'admin_cancel_alert') {
+    const actor = cancelledBy === 'student' ? 'the learner' : 'Kaz (Instructor Portal)';
     return {
-      toEmail: booking.email,
-      toName: booking.name,
-      subject: `Lesson confirmed — ${dateLabel} (${booking.reference})`,
+      toEmail: CONTACT_INFO.email,
+      toName: 'Kaz (FisaDrive)',
+      subject: `Booking cancelled ${booking.reference} — ${booking.name}`,
       message: [
-        `Hi ${booking.name},`,
-        ``,
-        `Your FisaDrive ${booking.service} lesson with Kaz is confirmed.`,
+        `A lesson booking was cancelled by ${actor}.`,
         ``,
         `Reference: ${booking.reference}`,
+        `Student: ${booking.name}`,
+        `Phone: ${booking.phone}`,
+        `Email: ${booking.email}`,
+        `Course: ${booking.service}`,
         `Date: ${dateLabel}`,
         `Time: ${timeLabel}`,
         `Pick-up: ${pickup}`,
-        ``,
-        `Please have your UK provisional licence ready for your lesson.`,
-        `Need to reschedule? Please give at least 48 hours notice by replying or calling ${CONTACT_INFO.primaryPhone}.`,
-        ``,
-        `See you soon,`,
-        `Kaz — FisaDrive`,
+        `The time slot has been reopened for booking.`,
       ].join('\n'),
+    };
+  }
+
+  if (type === 'confirmation') {
+    const isPending = booking.status === 'pending';
+    return {
+      toEmail: booking.email,
+      toName: booking.name,
+      subject: isPending
+        ? `Booking request received — ${dateLabel} (${booking.reference})`
+        : `Lesson confirmed — ${dateLabel} (${booking.reference})`,
+      message: (isPending
+        ? [
+            `Hi ${booking.name},`,
+            ``,
+            `Thanks for booking with FisaDrive. We have received your ${booking.service} lesson request and Kaz will confirm it shortly.`,
+            ``,
+            `Reference: ${booking.reference}`,
+            `Date: ${dateLabel}`,
+            `Time: ${timeLabel}`,
+            `Pick-up: ${pickup}`,
+            ``,
+            `If you have any questions, call or WhatsApp ${CONTACT_INFO.primaryPhone}.`,
+            ``,
+            `Thanks,`,
+            `FisaDrive`,
+          ]
+        : [
+            `Hi ${booking.name},`,
+            ``,
+            `Your FisaDrive ${booking.service} lesson with Kaz is confirmed.`,
+            ``,
+            `Reference: ${booking.reference}`,
+            `Date: ${dateLabel}`,
+            `Time: ${timeLabel}`,
+            `Pick-up: ${pickup}`,
+            ``,
+            `Please have your UK provisional licence ready for your lesson.`,
+            `Need to reschedule? Please give at least 48 hours notice by replying or calling ${CONTACT_INFO.primaryPhone}.`,
+            ``,
+            `See you soon,`,
+            `Kaz — FisaDrive`,
+          ]
+      ).join('\n'),
     };
   }
 
@@ -114,11 +158,11 @@ function buildEmailCopy(
     return {
       toEmail: booking.email,
       toName: booking.name,
-      subject: `Reminder: Your driving lesson tomorrow — ${timeLabel} (${booking.reference})`,
+      subject: `Reminder: Your driving lesson — ${dateLabel} at ${timeLabel} (${booking.reference})`,
       message: [
         `Hi ${booking.name},`,
         ``,
-        `Friendly reminder that your FisaDrive ${booking.service} lesson with Kaz is tomorrow.`,
+        `Friendly reminder about your upcoming FisaDrive ${booking.service} lesson with Kaz.`,
         ``,
         `Reference: ${booking.reference}`,
         `Date: ${dateLabel}`,
@@ -127,7 +171,7 @@ function buildEmailCopy(
         ``,
         `Please bring your UK provisional licence. Call or WhatsApp ${CONTACT_INFO.primaryPhone} if you need anything.`,
         ``,
-        `See you tomorrow,`,
+        `See you soon,`,
         `Kaz — FisaDrive`,
       ].join('\n'),
     };
@@ -185,6 +229,13 @@ export async function sendBookingEmail(
   );
   const pickup = [booking.address1, booking.city, booking.postcode].filter(Boolean).join(', ');
 
+  const statusValue =
+    type === 'cancellation' || type === 'admin_cancel_alert'
+      ? 'cancelled'
+      : type === 'new_booking_alert'
+        ? 'pending'
+        : booking.status;
+
   const templateParams = {
     email_type: type,
     to_email: copy.toEmail,
@@ -204,7 +255,7 @@ export async function sendBookingEmail(
     city: booking.city,
     postcode: booking.postcode,
     notes: booking.notes || 'None',
-    status: type === 'cancellation' ? 'cancelled' : type === 'new_booking_alert' ? 'pending' : 'confirmed',
+    status: statusValue,
     instructor_name: CONTACT_INFO.instructorName,
     instructor_email: CONTACT_INFO.email,
     instructor_phone: CONTACT_INFO.primaryPhone,

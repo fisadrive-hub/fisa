@@ -78,7 +78,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'reference', 'name', 'email', 'phone', 'address1', 'city', 'postcode',
-          'service', 'date', 'time', 'endTime', 'durationHours', 'status', 'notes', 'createdAt', 'updatedAt'
+          'service', 'date', 'time', 'endTime', 'durationHours', 'status', 'notes',
+          'alertEmailSentAt', 'confirmationEmailSentAt', 'cancellationEmailSentAt', 'reminderEmailSentAt',
+          'createdAt', 'updatedAt'
         ])
         && data.userId is string && isValidId(data.userId)
         && data.reference is string && data.reference.size() == 9 && data.reference.matches('^FD-[0-9]{6}$')
@@ -95,6 +97,10 @@ service cloud.firestore {
         && (!data.keys().hasAny(['durationHours']) || (data.durationHours is int && data.durationHours in [1, 2, 3]))
         && data.status in ['pending', 'confirmed', 'cancelled']
         && (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 400))
+        && (!data.keys().hasAny(['alertEmailSentAt']) || data.alertEmailSentAt is timestamp)
+        && (!data.keys().hasAny(['confirmationEmailSentAt']) || data.confirmationEmailSentAt is timestamp)
+        && (!data.keys().hasAny(['cancellationEmailSentAt']) || data.cancellationEmailSentAt is timestamp)
+        && (!data.keys().hasAny(['reminderEmailSentAt']) || data.reminderEmailSentAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -228,11 +234,31 @@ service cloud.firestore {
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
-          // Action B: Admin confirms or cancels a booking
+          // Action B: Applicant records confirmed alert/cancellation email timestamp on their own booking
+          || (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['alertEmailSentAt', 'updatedAt'])
+            && incoming().alertEmailSentAt == request.time
+          )
+          || (
+            existing().userId == request.auth.uid
+            && existing().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['cancellationEmailSentAt', 'updatedAt'])
+            && incoming().cancellationEmailSentAt == request.time
+          )
+          // Action C: Admin confirms/cancels a booking or records email confirmation timestamps
           || (
             isAdmin()
             && incoming().status in ['pending', 'confirmed', 'cancelled']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt',
+              'alertEmailSentAt', 'confirmationEmailSentAt',
+              'cancellationEmailSentAt', 'reminderEmailSentAt'
+            ])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['alertEmailSentAt']) || incoming().alertEmailSentAt == request.time)
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['confirmationEmailSentAt']) || incoming().confirmationEmailSentAt == request.time)
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['cancellationEmailSentAt']) || incoming().cancellationEmailSentAt == request.time)
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['reminderEmailSentAt']) || incoming().reminderEmailSentAt == request.time)
           )
         );
 

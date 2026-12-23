@@ -38,6 +38,10 @@ export interface LessonBooking {
   durationHours: SessionDurationHours;
   status: BookingStatus;
   notes?: string;
+  alertEmailSentAt?: string;
+  confirmationEmailSentAt?: string;
+  cancellationEmailSentAt?: string;
+  reminderEmailSentAt?: string;
   createdAt: string;
   updatedAt?: string;
 }

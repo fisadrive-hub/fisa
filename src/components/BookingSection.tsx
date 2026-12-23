@@ -29,6 +29,7 @@ import {
   formatReadableDate,
   isStartTimeAvailable,
   minutesToTimeString,
+  recordBookingEmailSent,
   timeStringToMinutes,
 } from '../lib/bookingsStore';
 import { sendBookingEmail } from '../lib/emailService';
@@ -301,7 +302,12 @@ export const BookingSection: React.FC<BookingSectionProps> = ({
       setSelectedTime('');
       setForm((prev) => ({ ...prev, notes: '' }));
       onBookingCreated();
-      void sendBookingEmail('new_booking_alert', created);
+      void sendBookingEmail('confirmation', created);
+      void sendBookingEmail('new_booking_alert', created).then((res) => {
+        if (res.sent) {
+          void recordBookingEmailSent(created.id, 'new_booking_alert');
+        }
+      });
     } catch (err) {
       if (err instanceof Error && err.message === 'SLOT_TAKEN') {
         setShowReviewModal(false);

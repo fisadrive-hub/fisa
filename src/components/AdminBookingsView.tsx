@@ -19,6 +19,7 @@ import {
   buildWhatsAppUrl,
   formatBookingTimeRange,
   formatReadableDate,
+  recordBookingEmailSent,
   subscribeToAllBookingsForAdmin,
   updateBookingStatusAsAdmin,
 } from '../lib/bookingsStore';
@@ -61,7 +62,6 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
   const [tab, setTab] = useState<'pending' | 'confirmed' | 'cancelled' | 'all'>('pending');
   const [sortMode, setSortMode] = useState<SortMode>('upcoming');
   const [sendingReminders, setSendingReminders] = useState(false);
-  const [remindedIds, setRemindedIds] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState<NoticeState>(null);
 
   useEffect(() => {
@@ -113,9 +113,22 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
   );
 
   const unsentTomorrowConfirmed = useMemo(
-    () => tomorrowConfirmed.filter((b) => !remindedIds.has(b.id)),
-    [tomorrowConfirmed, remindedIds]
+    () => tomorrowConfirmed.filter((b) => !b.reminderEmailSentAt),
+    [tomorrowConfirmed]
   );
+
+  const formatShortTimestamp = (iso?: string): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/London',
+    });
+  };
 
   const visible = useMemo(() => {
     const filtered = tab === 'all' ? bookings : bookings.filter((b) => b.status === tab);
@@ -147,14 +160,22 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
       await updateBookingStatusAsAdmin(booking, nextStatus);
       onBookingsMutated();
 
+      const updatedBooking = { ...booking, status: nextStatus };
       const emailType = nextStatus === 'confirmed' ? 'confirmation' : 'cancellation';
       const emailResult = await sendBookingEmail(
         emailType,
-        { ...booking, status: nextStatus },
+        updatedBooking,
         nextStatus === 'cancelled' ? { cancelledBy: 'instructor' } : undefined
       );
 
+      if (nextStatus === 'cancelled') {
+        void sendBookingEmail('admin_cancel_alert', updatedBooking, {
+          cancelledBy: 'instructor',
+        });
+      }
+
       if (emailResult.sent) {
+        await recordBookingEmailSent(booking.id, emailType);
         setNotice({
           tone: 'success',
           text: `${nextStatus === 'confirmed' ? 'Confirmed' : 'Cancelled'} ${booking.reference} and emailed ${booking.email}.`,
@@ -168,6 +189,41 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
         setNotice({
           tone: 'error',
           text: `${nextStatus === 'confirmed' ? 'Confirmed' : 'Cancelled'} ${booking.reference}, but email to ${booking.email} failed.`,
+        });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSendSingleEmail = async (
+    booking: LessonBooking,
+    emailType: 'confirmation' | 'cancellation' | 'reminder'
+  ) => {
+    setBusyId(booking.id);
+    setNotice(null);
+    try {
+      const emailResult = await sendBookingEmail(
+        emailType,
+        booking,
+        emailType === 'cancellation' ? { cancelledBy: 'instructor' } : undefined
+      );
+
+      if (emailResult.sent) {
+        await recordBookingEmailSent(booking.id, emailType);
+        setNotice({
+          tone: 'success',
+          text: `Sent ${emailType} email for ${booking.reference} to ${booking.email} and saved in Firebase.`,
+        });
+      } else if (!emailResult.configured) {
+        setNotice({
+          tone: 'info',
+          text: 'EmailJS is not configured yet. Add your EmailJS keys to send emails.',
+        });
+      } else {
+        setNotice({
+          tone: 'error',
+          text: `Failed to send ${emailType} email for ${booking.reference} to ${booking.email}.`,
         });
       }
     } finally {
@@ -190,11 +246,9 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
       }
 
       if (result.sentIds.length > 0) {
-        setRemindedIds((prev) => {
-          const next = new Set(prev);
-          for (const id of result.sentIds) next.add(id);
-          return next;
-        });
+        await Promise.all(
+          result.sentIds.map((id) => recordBookingEmailSent(id, 'reminder'))
+        );
       }
 
       if (result.failedCount === 0) {
@@ -406,7 +460,7 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
                         <Bell className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        Send reminders ({unsentTomorrowConfirmed.length})
+                        Send reminders for tomorrow ({unsentTomorrowConfirmed.length})
                       </span>
                     </button>
                   </div>
@@ -480,7 +534,7 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-semibold text-amber-dark">
-                                  Tomorrow{remindedIds.has(b.id) ? ' (Reminded)' : ''}
+                                  Tomorrow{b.reminderEmailSentAt ? ' (Reminded)' : ''}
                                 </span>
                               </>
                             )}
@@ -517,6 +571,33 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
                               {[b.address1, b.city, b.postcode].filter(Boolean).join(', ')}
                             </span>
                           </div>
+
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground">
+                            {b.alertEmailSentAt && (
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                                Alert sent {formatShortTimestamp(b.alertEmailSentAt)}
+                              </span>
+                            )}
+                            {b.confirmationEmailSentAt && (
+                              <span className="inline-flex items-center gap-1 text-emerald-800">
+                                <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                                Confirmation sent {formatShortTimestamp(b.confirmationEmailSentAt)}
+                              </span>
+                            )}
+                            {b.reminderEmailSentAt && (
+                              <span className="inline-flex items-center gap-1 text-emerald-800">
+                                <Bell className="w-3.5 h-3.5 text-emerald-700" />
+                                Reminder sent {formatShortTimestamp(b.reminderEmailSentAt)}
+                              </span>
+                            )}
+                            {b.cancellationEmailSentAt && (
+                              <span className="inline-flex items-center gap-1 text-charcoal/80">
+                                <Mail className="w-3.5 h-3.5 text-charcoal/60" />
+                                Cancellation sent {formatShortTimestamp(b.cancellationEmailSentAt)}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -542,6 +623,40 @@ export const AdminBookingsView: React.FC<AdminBookingsViewProps> = ({
                               className="px-4 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-sm cursor-pointer disabled:opacity-60"
                             >
                               Confirm
+                            </button>
+                          )}
+
+                          {b.status === 'confirmed' && b.date >= todayIso && (
+                            <button
+                              type="button"
+                              disabled={busyId === b.id}
+                              onClick={() => void handleSendSingleEmail(b, 'reminder')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border border-amber/70 bg-amber/15 hover:bg-amber/30 text-charcoal rounded-sm cursor-pointer disabled:opacity-60"
+                            >
+                              <Bell className="w-3.5 h-3.5" />
+                              <span>{b.reminderEmailSentAt ? 'Resend reminder' : 'Send reminder'}</span>
+                            </button>
+                          )}
+
+                          {b.status === 'confirmed' && !b.confirmationEmailSentAt && (
+                            <button
+                              type="button"
+                              disabled={busyId === b.id}
+                              onClick={() => void handleSendSingleEmail(b, 'confirmation')}
+                              className="px-3.5 py-2 text-xs font-semibold border border-border hover:border-charcoal text-charcoal rounded-sm cursor-pointer disabled:opacity-60"
+                            >
+                              Email confirmation
+                            </button>
+                          )}
+
+                          {b.status === 'cancelled' && !b.cancellationEmailSentAt && (
+                            <button
+                              type="button"
+                              disabled={busyId === b.id}
+                              onClick={() => void handleSendSingleEmail(b, 'cancellation')}
+                              className="px-3.5 py-2 text-xs font-semibold border border-border hover:border-charcoal text-charcoal rounded-sm cursor-pointer disabled:opacity-60"
+                            >
+                              Email cancellation
                             </button>
                           )}
 

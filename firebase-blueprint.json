@@ -184,6 +184,22 @@
           "type": "string",
           "maxLength": 400
         },
+        "alertEmailSentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "confirmationEmailSentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancellationEmailSentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reminderEmailSentAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

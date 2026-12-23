@@ -450,6 +450,16 @@ function mapDocToBooking(id: string, data: Record<string, unknown>): LessonBooki
       ? data.status
       : 'pending') as BookingStatus,
     notes: data.notes ? String(data.notes) : undefined,
+    alertEmailSentAt: data.alertEmailSentAt ? timestampToIso(data.alertEmailSentAt) : undefined,
+    confirmationEmailSentAt: data.confirmationEmailSentAt
+      ? timestampToIso(data.confirmationEmailSentAt)
+      : undefined,
+    cancellationEmailSentAt: data.cancellationEmailSentAt
+      ? timestampToIso(data.cancellationEmailSentAt)
+      : undefined,
+    reminderEmailSentAt: data.reminderEmailSentAt
+      ? timestampToIso(data.reminderEmailSentAt)
+      : undefined,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
   };
@@ -568,5 +578,34 @@ export async function updateBookingStatusAsAdmin(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, bookingPath);
+  }
+}
+
+export type BookingEmailFieldKind =
+  | 'new_booking_alert'
+  | 'confirmation'
+  | 'cancellation'
+  | 'reminder';
+
+const EMAIL_FIELD_MAP: Record<BookingEmailFieldKind, string> = {
+  new_booking_alert: 'alertEmailSentAt',
+  confirmation: 'confirmationEmailSentAt',
+  cancellation: 'cancellationEmailSentAt',
+  reminder: 'reminderEmailSentAt',
+};
+
+export async function recordBookingEmailSent(
+  bookingId: string,
+  kind: BookingEmailFieldKind
+): Promise<void> {
+  const bookingPath = `bookings/${bookingId}`;
+  const field = EMAIL_FIELD_MAP[kind];
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      [field]: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.error(`Failed to record ${field} on ${bookingPath}:`, error);
   }
 }

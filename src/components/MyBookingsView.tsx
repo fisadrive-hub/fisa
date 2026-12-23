@@ -19,6 +19,7 @@ import {
   fetchMyBookings,
   formatBookingTimeRange,
   formatReadableDate,
+  recordBookingEmailSent,
 } from '../lib/bookingsStore';
 import { sendBookingEmail } from '../lib/emailService';
 import { AuthErrorBanner } from './AuthErrorBanner';
@@ -127,11 +128,17 @@ export const MyBookingsView: React.FC<MyBookingsViewProps> = ({
         prev.map((b) => (b.id === booking.id ? { ...b, status: 'cancelled' } : b))
       );
       onBookingsMutated();
-      void sendBookingEmail(
-        'cancellation',
-        { ...booking, status: 'cancelled' },
-        { cancelledBy: 'student' }
-      );
+      const cancelledBooking = { ...booking, status: 'cancelled' as const };
+      void sendBookingEmail('cancellation', cancelledBooking, {
+        cancelledBy: 'student',
+      }).then((res) => {
+        if (res.sent) {
+          void recordBookingEmailSent(booking.id, 'cancellation');
+        }
+      });
+      void sendBookingEmail('admin_cancel_alert', cancelledBooking, {
+        cancelledBy: 'student',
+      });
     } finally {
       setBusyId(null);
     }
